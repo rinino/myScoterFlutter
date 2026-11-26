@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'; // FIX PRO: Haptic Feedback
@@ -17,8 +18,21 @@ import 'package:myscooter/core/theme/app_colors.dart';
 import 'package:myscooter/core/widgets/glass_background.dart';
 import 'package:myscooter/core/widgets/custom_glass_card.dart'; // FIX PRO
 
-class ProfileScreen extends ConsumerWidget {
+class ProfileScreen extends ConsumerStatefulWidget {
   const ProfileScreen({super.key});
+
+  @override
+  ConsumerState<ProfileScreen> createState() => _ProfileScreenState();
+}
+
+class _ProfileScreenState extends ConsumerState<ProfileScreen> {
+  @override
+  void initState() {
+    super.initState();
+    // Allinea il profilo alla struttura Swift (`users/<uid>`) senza mai
+    // sovrascrivere i dati già scritti dall'iPhone.
+    unawaited(AuthManager.shared.ensureCloudProfile());
+  }
 
   Future<void> _onRefresh(WidgetRef ref) async {
     HapticFeedback.mediumImpact(); // FIX PRO
@@ -146,6 +160,7 @@ class ProfileScreen extends ConsumerWidget {
         }
       }
 
+      batch.delete(db.collection('users').doc(userId));
       batch.delete(db.collection('utenti').doc(userId));
       await commitIfNeed();
 
@@ -169,7 +184,7 @@ class ProfileScreen extends ConsumerWidget {
   }
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
 
     return Scaffold(
@@ -276,13 +291,31 @@ class ProfileScreen extends ConsumerWidget {
           ),
           const SizedBox(height: 16),
         ],
-        OutlinedButton.icon(
+        // TASTO ACCEDI (Primario)
+        ElevatedButton.icon(
           onPressed: () {
             HapticFeedback.lightImpact();
             context.push('/email-auth');
           },
-          icon: const Icon(Icons.email_outlined),
+          icon: const Icon(Icons.login),
           label: Text(l10n.accediEmail, style: const TextStyle(fontWeight: FontWeight.bold)),
+          style: ElevatedButton.styleFrom(
+            minimumSize: const Size(double.infinity, 56),
+            backgroundColor: AppColors.primaryBlue,
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+            elevation: 4,
+          ),
+        ),
+        const SizedBox(height: 16),
+        // TASTO REGISTRATI (Secondario): stessa schermata, ma già in modalità registrazione
+        OutlinedButton.icon(
+          onPressed: () {
+            HapticFeedback.lightImpact();
+            context.push('/email-auth?mode=register');
+          },
+          icon: const Icon(Icons.person_add_alt_1),
+          label: Text(l10n.registrati, style: const TextStyle(fontWeight: FontWeight.bold)),
           style: OutlinedButton.styleFrom(
             minimumSize: const Size(double.infinity, 56),
             foregroundColor: AppColors.primaryBlue,
@@ -296,7 +329,7 @@ class ProfileScreen extends ConsumerWidget {
 
   Widget _buildUserView(BuildContext context, WidgetRef ref, AppLocalizations l10n, User user) {
     return StreamBuilder<DocumentSnapshot>(
-        stream: FirebaseFirestore.instance.collection('utenti').doc(user.uid).snapshots(),
+        stream: FirebaseFirestore.instance.collection('users').doc(user.uid).snapshots(),
         builder: (context, snapshot) {
           String displayName = user.displayName ?? (user.email ?? l10n.cloudUser);
           String? photoUrl = user.photoURL;

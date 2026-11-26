@@ -1,4 +1,3 @@
-import 'dart:ui'; // FIX PRO
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'; // FIX PRO
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,7 +6,6 @@ import 'package:intl/intl.dart';
 import 'package:myscooter/l10n/app_localizations.dart';
 import 'package:myscooter/core/services/local_image_cache.dart';
 
-import 'package:myscooter/core/theme/app_colors.dart';
 import '../../../core/widgets/glass_background.dart';
 import '../../../core/widgets/custom_glass_card.dart'; // FIX PRO
 import '../../scooter/widgets/image_viewer_page.dart';

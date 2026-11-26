@@ -8,7 +8,6 @@ import 'package:myscooter/features/manutenzione/providers/manutenzione_provider.
 import 'package:myscooter/core/providers/currency_provider.dart';
 import 'package:myscooter/l10n/app_localizations.dart';
 
-import 'package:myscooter/core/theme/app_colors.dart';
 import '../../../core/widgets/glass_background.dart';
 
 import '../widgets/maintenance_empty_state.dart';

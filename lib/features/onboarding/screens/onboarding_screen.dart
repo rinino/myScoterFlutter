@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:myscooter/core/ads/ad_manager.dart';
 import 'package:myscooter/l10n/app_localizations.dart';
 
 class OnboardingScreen extends StatefulWidget {
@@ -15,8 +15,8 @@ class _OnboardingScreenState extends State<OnboardingScreen> {
   int _currentPage = 0;
 
   Future<void> _completeOnboarding() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool('hasSeenOnboarding', true);
+    // Segna l'onboarding come visto e fa comparire il banner AdMob
+    await AdManager.shared.onOnboardingCompleted();
     if (mounted) {
       context.go('/');
     }

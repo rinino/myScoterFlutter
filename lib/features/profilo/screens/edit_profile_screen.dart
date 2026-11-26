@@ -7,10 +7,15 @@ import 'package:flutter/services.dart'; // FIX PRO: Haptic Feedback
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+import 'package:myscooter/core/auth/auth_manager.dart';
 import 'package:myscooter/core/providers/message_provider.dart';
 import 'package:myscooter/core/services/local_image_cache.dart';
 import 'package:myscooter/l10n/app_localizations.dart';
 import '../models/utente_profilo.dart';
+import '../utils/profile_constants.dart';
+import '../utils/profile_photo_saver.dart';
 
 import 'package:myscooter/core/theme/app_colors.dart';
 import 'package:myscooter/core/widgets/glass_background.dart';
@@ -48,7 +53,16 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
   Future<void> _loadProfile() async {
     if (_currentUser == null) return;
     try {
-      final doc = await FirebaseFirestore.instance.collection('utenti').doc(_currentUser.uid).get();
+      // Il profilo condiviso vive in `users` (struttura Swift); il vecchio
+      // documento `utenti`, se presente, viene copiato una volta sola.
+      await AuthManager.shared.ensureCloudProfile();
+
+      final db = FirebaseFirestore.instance;
+      var doc = await db.collection('users').doc(_currentUser.uid).get();
+      if (!doc.exists) {
+        doc = await db.collection('utenti').doc(_currentUser.uid).get();
+      }
+
       if (doc.exists) {
         _utenteProfilo = UtenteProfilo.fromMap(doc.data()!, doc.id);
         _nomeController.text = _utenteProfilo!.nome;
@@ -74,9 +88,9 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     final picker = ImagePicker();
     final pickedFile = await picker.pickImage(
         source: ImageSource.gallery,
-        maxHeight: 800,
-        maxWidth: 800,
-        imageQuality: 70
+        maxHeight: 400,
+        maxWidth: 400,
+        imageQuality: 60
     );
     if (pickedFile != null) {
       setState(() => _newProfileImage = File(pickedFile.path));
@@ -90,13 +104,54 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
     final l10n = AppLocalizations.of(context)!;
 
     try {
-      String? photoUrl = _utenteProfilo?.nomeFotoProfilo ?? _currentUser.photoURL;
+      final uid = _currentUser.uid;
+      final appDir = await getApplicationDocumentsDirectory();
+      final storageRef = FirebaseStorage.instance.ref().child("images/$uid/$profilePhotoFileName");
 
-      if (_newProfileImage != null) {
-        final storageRef = FirebaseStorage.instance.ref().child("images/${_currentUser.uid}/profile.jpg");
-        await storageRef.putFile(_newProfileImage!);
-        photoUrl = await storageRef.getDownloadURL();
-        await _currentUser.updatePhotoURL(photoUrl);
+      // Prima l'upload, poi la copia locale: il nome file è fisso, quindi non
+      // va sovrascritto se l'upload non è andato a buon fine.
+      final photoResult = await ProfilePhotoSaver(
+        uploadAvatar: (pickedFile) async {
+          try {
+            await storageRef.putFile(pickedFile);
+            return true;
+          } catch (e) {
+            debugPrint("Errore upload foto profilo: $e");
+            return false;
+          }
+        },
+        migrateLegacy: (stored) => AuthManager.shared.migrateLegacyProfilePhoto(uid, stored),
+        writeLocal: (fileName, bytes) async {
+          final localFile = File(p.join(appDir.path, fileName));
+          await localFile.writeAsBytes(bytes, flush: true);
+          await FileImage(localFile).evict();
+          LocalImageCache.shared.clearMemoryCache();
+        },
+      ).resolve(
+        newImageFile: _newProfileImage,
+        storedPhoto: _utenteProfilo?.nomeFotoProfilo,
+      );
+
+      if (!photoResult.ok) {
+        if (mounted) {
+          ref.read(messageProvider.notifier).show(l10n.imageUploadFailed, type: MessageType.error);
+        }
+        return;
+      }
+
+      final photoValue = photoResult.photoValue;
+
+      // L'avatar Auth resta un URL: serve solo come fallback quando il profilo
+      // non ha una foto propria. Un errore qui non deve bloccare il salvataggio.
+      try {
+        if (photoValue == profilePhotoFileName) {
+          final url = await storageRef.getDownloadURL();
+          await _currentUser.updatePhotoURL(url);
+        } else if (photoValue != null && photoValue.startsWith('http')) {
+          await _currentUser.updatePhotoURL(photoValue);
+        }
+      } catch (e) {
+        debugPrint("Errore aggiornamento photoURL Auth: $e");
       }
 
       final fullName = "${_nomeController.text.trim()} ${_cognomeController.text.trim()}".trim();
@@ -105,20 +160,28 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
       }
 
       final newProfile = UtenteProfilo(
-        id: _currentUser.uid,
+        id: uid,
         email: _currentUser.email ?? "no-email",
         nome: _nomeController.text.trim(),
         cognome: _cognomeController.text.trim(),
-        nomeFotoProfilo: photoUrl,
+        nomeFotoProfilo: photoValue,
+        provider: _utenteProfilo?.provider ?? "email",
+        dataRegistrazione: _utenteProfilo?.dataRegistrazione,
       );
 
-      await FirebaseFirestore.instance.collection('utenti').doc(_currentUser.uid).set(newProfile.toMap());
+      // Stessa collezione e stesso schema della app Swift; `merge` preserva
+      // eventuali campi scritti da iOS.
+      await FirebaseFirestore.instance
+          .collection('users')
+          .doc(uid)
+          .set(newProfile.toMap(), SetOptions(merge: true));
 
       if (mounted) {
         ref.read(messageProvider.notifier).show(l10n.profiloAggiornato, type: MessageType.success);
         context.pop();
       }
     } catch (e) {
+      debugPrint("Errore salvataggio profilo: $e");
       if (mounted) {
         ref.read(messageProvider.notifier).show(l10n.erroreSalvataggio, type: MessageType.error);
       }
@@ -171,7 +234,12 @@ class _EditProfileScreenState extends ConsumerState<EditProfileScreen> {
                             height: 120,
                             color: Colors.grey.shade300,
                             child: _newProfileImage != null
-                                ? Image.file(_newProfileImage!, fit: BoxFit.cover)
+                                ? Image.file(
+                                    _newProfileImage!,
+                                    fit: BoxFit.cover,
+                                    cacheWidth: (120 * MediaQuery.devicePixelRatioOf(context)).round(),
+                                    cacheHeight: (120 * MediaQuery.devicePixelRatioOf(context)).round(),
+                                  )
                                 : (photoToDisplay != null && photoToDisplay.isNotEmpty)
                                 ? CloudSyncImage(imagePath: photoToDisplay, width: 120, height: 120, fit: BoxFit.cover)
                                 : const Icon(Icons.person, size: 60, color: Colors.white),

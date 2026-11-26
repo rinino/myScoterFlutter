@@ -42,7 +42,7 @@ class _BackupRestoreScreenState extends ConsumerState<BackupRestoreScreen> {
     final l10n = AppLocalizations.of(context)!;
     setState(() => _isLoading = true);
     try {
-      final success = await BackupManager.importBackup();
+      final success = await BackupManager.importBackup(l10n: l10n);
       if (success) {
         await Future.delayed(const Duration(milliseconds: 1500));
         await ref.read(scooterListProvider.notifier).refreshScooters();
@@ -89,7 +89,7 @@ class _BackupRestoreScreenState extends ConsumerState<BackupRestoreScreen> {
             child: Stack(
               children: [
                 ListView(
-                  padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).padding.bottom + 24),
+                  padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.paddingOf(context).bottom + 24),
                   children: [
                     _buildSectionHeader(l10n.backupSection),
                     CustomGlassCard(

@@ -141,7 +141,9 @@ GoRouter createRouter(ThemeService themeService, bool hasSeenOnboarding) {
       ),
       GoRoute(
         path: '/email-auth',
-        builder: (context, state) => const EmailAuthScreen(),
+        builder: (context, state) => EmailAuthScreen(
+          startInRegisterMode: state.uri.queryParameters['mode'] == 'register',
+        ),
       ),
       GoRoute(
         path: '/edit-profile',

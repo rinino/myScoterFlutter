@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:archive/archive_io.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
@@ -10,6 +11,10 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:file_picker/file_picker.dart';
+import 'package:myscooter/core/database/backup_codec.dart';
+import 'package:myscooter/core/notifications/notification_service.dart';
+import 'package:myscooter/core/services/local_image_cache.dart';
+import 'package:myscooter/features/documenti/models/documento.dart';
 import 'package:myscooter/l10n/app_localizations.dart';
 
 class BackupManager {
@@ -17,8 +22,11 @@ class BackupManager {
   static final FirebaseStorage storage = FirebaseStorage.instance;
   static String? get currentUserId => FirebaseAuth.instance.currentUser?.uid;
 
+  /// Versione del formato del file di backup (allineata alla versione Swift).
+  static const int backupVersion = 5;
+
   // =========================================================================
-  // 1. ESPORTAZIONE (Nessuna modifica sostanziale alla tua logica perfetta)
+  // 1. ESPORTAZIONE
   // =========================================================================
   static Future<void> exportBackup(BuildContext context) async {
     final l10n = AppLocalizations.of(context)!;
@@ -28,50 +36,33 @@ class BackupManager {
     final scootersSnap = await db.collection("scooters").where("userId", isEqualTo: userId).get();
     final scooters = scootersSnap.docs.map((d) => d.data()..['id'] = d.id).toList();
 
-    void convertTimestamps(Map<String, dynamic> map, String dateField) {
-      if (map[dateField] is Timestamp) {
-        map[dateField] = (map[dateField] as Timestamp).toDate().toIso8601String();
-      }
-    }
-
     final rifSnap = await db.collection("rifornimenti").where("userId", isEqualTo: userId).get();
-    final rifornimenti = rifSnap.docs.map((d) {
-      final data = d.data()..['id'] = d.id;
-      convertTimestamps(data, 'dataRifornimento');
-      return data;
-    }).toList();
+    final rifornimenti = rifSnap.docs.map((d) => d.data()..['id'] = d.id).toList();
 
     final manSnap = await db.collection("manutenzioni").where("userId", isEqualTo: userId).get();
-    final manutenzioni = manSnap.docs.map((d) {
-      final data = d.data()..['id'] = d.id;
-      convertTimestamps(data, 'data');
-      return data;
-    }).toList();
+    final manutenzioni = manSnap.docs.map((d) => d.data()..['id'] = d.id).toList();
 
     final docSnap = await db.collection("documenti").where("userId", isEqualTo: userId).get();
-    final documenti = docSnap.docs.map((d) {
-      final data = d.data()..['id'] = d.id;
-      convertTimestamps(data, 'dataScadenza');
-      return data;
-    }).toList();
+    final documenti = docSnap.docs.map((d) => d.data()..['id'] = d.id).toList();
 
     Map<String, String> imagesData = {};
     final docsDir = await getApplicationDocumentsDirectory();
 
-    void addImage(String? imgName) {
-      if (imgName != null && !imgName.startsWith('http')) {
-        final fileName = p.basename(imgName);
-        final f = File(p.join(docsDir.path, fileName));
-        if (f.existsSync()) imagesData[fileName] = base64Encode(f.readAsBytesSync());
+    Future<void> addImage(dynamic imgName) async {
+      if (imgName is! String || imgName.isEmpty || imgName.startsWith('http')) return;
+      final fileName = p.basename(imgName);
+      final f = File(p.join(docsDir.path, fileName));
+      if (await f.exists()) {
+        imagesData[fileName] = base64Encode(await f.readAsBytes());
       }
     }
 
-    for (var s in scooters) { addImage(s['imgName'] as String?); }
-    for (var m in manutenzioni) { addImage(m['nomeFoto'] as String?); }
-    for (var d in documenti) { addImage(d['nomeFoto'] as String?); }
+    for (var s in scooters) { await addImage(s['imgName']); }
+    for (var m in manutenzioni) { await addImage(m['nomeFoto']); }
+    for (var d in documenti) { await addImage(d['nomeFoto']); }
 
     final backupMap = {
-      'version': 3,
+      'version': backupVersion,
       'scooters': scooters,
       'rifornimenti': rifornimenti,
       'manutenzioni': manutenzioni,
@@ -79,24 +70,66 @@ class BackupManager {
       'images': imagesData,
     };
 
-    final jsonString = jsonEncode(backupMap);
+    // jsonEncode non conosce i Timestamp di Firestore: li convertiamo in ISO 8601
+    // (come fa la versione Swift con `.iso8601`).
+    final jsonString = jsonEncode(_toJsonSafe(backupMap));
+    final jsonBytes = utf8.encode(jsonString);
     var archive = Archive();
-    archive.addFile(ArchiveFile('backup.json', jsonString.length, utf8.encode(jsonString)));
+    // La dimensione deve essere in BYTE: con jsonString.length i backup con
+    // accenti/emoji risultavano troncati.
+    archive.addFile(ArchiveFile('backup.json', jsonBytes.length, jsonBytes));
     final zipData = ZipEncoder().encode(archive);
 
     final formatter = DateFormat('yyyyMMdd_HHmm');
     final dateString = formatter.format(DateTime.now());
-    final zipPath = p.join(docsDir.path, 'MyScooter_CloudBackup_$dateString.scooterbackup');
+    // Cartella temporanea come in Swift: il file serve solo per la condivisione
+    // e non deve restare per sempre nella cartella documenti dell'app.
+    final tempDir = await getTemporaryDirectory();
+    final zipPath = p.join(tempDir.path, 'MyScooter_CloudBackup_$dateString.scooterbackup');
 
     await File(zipPath).writeAsBytes(zipData);
     final xFile = XFile(zipPath, mimeType: 'application/octet-stream');
     await SharePlus.instance.share(ShareParams(files: [xFile], subject: l10n.backupShareSubject, text: l10n.backupShareText));
   }
 
+  static dynamic _toJsonSafe(dynamic value) {
+    if (value is Timestamp) return value.toDate().toIso8601String();
+    if (value is DateTime) return value.toIso8601String();
+    if (value is Map) {
+      return value.map((key, val) => MapEntry(key.toString(), _toJsonSafe(val)));
+    }
+    if (value is Iterable) return value.map(_toJsonSafe).toList();
+    return value;
+  }
+
+  /// Legge il contenuto di un file di backup.
+  ///
+  /// Accetta lo ZIP prodotto da questa app e anche il JSON puro (formato che
+  /// l'app iOS sa già leggere). I file compressi con LZFSE da iOS non sono
+  /// leggibili da Dart: in quel caso restituisce null.
+  static String? _readBackupJson(Uint8List bytes) {
+    try {
+      final archive = ZipDecoder().decodeBytes(bytes);
+      for (final file in archive) {
+        if (file.name == 'backup.json') {
+          return utf8.decode(file.content as List<int>);
+        }
+      }
+    } catch (_) {
+      // Non è uno ZIP: proviamo a leggerlo come JSON puro
+    }
+    try {
+      return utf8.decode(bytes);
+    } catch (_) {
+      return null;
+    }
+  }
+
   // =========================================================================
-  // 2. RIPRISTINO (Completamente riscritto per Efficienza e Batch Firebase)
+  // 2. RIPRISTINO
   // =========================================================================
-  static Future<bool> importBackup() async {
+  /// [l10n] serve solo per riprogrammare le notifiche dei documenti ripristinati.
+  static Future<bool> importBackup({AppLocalizations? l10n}) async {
     final userId = currentUserId;
     if (userId == null) return false;
 
@@ -104,19 +137,16 @@ class BackupManager {
     if (result == null || result.files.single.path == null) return false;
 
     final bytes = await File(result.files.single.path!).readAsBytes();
-    final archive = ZipDecoder().decodeBytes(bytes);
+    final jsonString = _readBackupJson(bytes);
+    if (jsonString == null) return false;
 
-    ArchiveFile? jsonFile;
-    for (final file in archive) {
-      if (file.name == 'backup.json') {
-        jsonFile = file;
-        break;
-      }
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(jsonString);
+    } on FormatException {
+      return false; // File corrotto o non riconoscibile
     }
-    if (jsonFile == null) return false;
-
-    final jsonString = utf8.decode(jsonFile.content as List<int>);
-    final map = jsonDecode(jsonString);
+    final map = BackupCodec.asMap(decoded);
 
     // =========================================================
     // FASE A: WIPE DEL DATABASE ESISTENTE (Tramite Batch)
@@ -172,53 +202,34 @@ class BackupManager {
       }
     }
 
-    void restoreTimestamps(Map<String, dynamic> data, String dateField) {
-      if (data[dateField] != null) {
-        data[dateField] = Timestamp.fromDate(DateTime.parse(data[dateField]));
-      }
-    }
-
-    // --- Scooter ---
-    for (var s in map['scooters']) {
-      s['userId'] = userId;
-      final docId = s['id'] ?? db.collection('scooters').doc().id;
-      s.remove('id');
-      insertBatch.set(db.collection('scooters').doc(docId), s);
+    Future<void> insert(String collection, String? id, Map<String, dynamic> data) async {
+      final docId = id ?? db.collection(collection).doc().id;
+      insertBatch.set(db.collection(collection).doc(docId), data);
       await commitInsertIfNeed();
     }
 
-    // --- Rifornimenti ---
-    for (var r in map['rifornimenti']) {
-      r['userId'] = userId;
-      restoreTimestamps(r, 'dataRifornimento');
-      final docId = r['id'] ?? db.collection('rifornimenti').doc().id;
-      r.remove('id');
-      insertBatch.set(db.collection('rifornimenti').doc(docId), r);
-      await commitInsertIfNeed();
+    // Ogni record viene ricostruito con i modelli reali: i backup vecchi
+    // (ID numerici, date epoch, enum localizzati) non fanno più fallire nulla.
+    for (var raw in BackupCodec.asListOfMaps(map['scooters'])) {
+      final scooter = BackupCodec.scooter(raw, userId);
+      await insert('scooters', scooter.id, scooter.toMap());
     }
 
-    // --- Manutenzioni ---
-    if (map['manutenzioni'] != null) {
-      for (var m in map['manutenzioni']) {
-        m['userId'] = userId;
-        restoreTimestamps(m, 'data');
-        final docId = m['id'] ?? db.collection('manutenzioni').doc().id;
-        m.remove('id');
-        insertBatch.set(db.collection('manutenzioni').doc(docId), m);
-        await commitInsertIfNeed();
-      }
+    for (var raw in BackupCodec.asListOfMaps(map['rifornimenti'])) {
+      final rifornimento = BackupCodec.rifornimento(raw, userId);
+      await insert('rifornimenti', rifornimento.id, rifornimento.toMap());
     }
 
-    // --- Documenti ---
-    if (map['documenti'] != null) {
-      for (var d in map['documenti']) {
-        d['userId'] = userId;
-        restoreTimestamps(d, 'dataScadenza');
-        final docId = d['id'] ?? db.collection('documenti').doc().id;
-        d.remove('id');
-        insertBatch.set(db.collection('documenti').doc(docId), d);
-        await commitInsertIfNeed();
-      }
+    for (var raw in BackupCodec.asListOfMaps(map['manutenzioni'])) {
+      final manutenzione = BackupCodec.manutenzione(raw, userId);
+      await insert('manutenzioni', manutenzione.id, manutenzione.toMap());
+    }
+
+    final documentiRipristinati = <Documento>[];
+    for (var raw in BackupCodec.asListOfMaps(map['documenti'])) {
+      final documento = BackupCodec.documento(raw, userId);
+      await insert('documenti', documento.id, documento.toMap());
+      documentiRipristinati.add(documento);
     }
 
     // Eseguiamo il rimanente del batch di inserimento in un solo colpo di rete!
@@ -226,14 +237,30 @@ class BackupManager {
       await insertBatch.commit();
     }
 
+    // Riprogrammiamo subito i promemoria dei documenti ripristinati
+    if (l10n != null) {
+      for (final documento in documentiRipristinati) {
+        await NotificationService().scheduleDocumentNotifications(documento, l10n);
+      }
+    }
+
     // =========================================================
     // FASE C: RIPRISTINO DELLE IMMAGINI (File System + Storage)
     // =========================================================
     final docsDir = await getApplicationDocumentsDirectory();
-    final imagesMap = map['images'] as Map<String, dynamic>? ?? {};
+    final imagesMap = BackupCodec.asMap(map['images']);
 
     for (var entry in imagesMap.entries) {
-      final imgData = base64Decode(entry.value);
+      final base64Value = entry.value;
+      if (base64Value is! String || base64Value.isEmpty) continue;
+
+      Uint8List imgData;
+      try {
+        imgData = base64Decode(base64Value);
+      } catch (e) {
+        debugPrint("ADR: Immagine non valida nel backup (${entry.key}): $e");
+        continue;
+      }
 
       // 1. Salviamo in locale (immediato per la UI)
       final localFile = File(p.join(docsDir.path, entry.key));
@@ -242,8 +269,15 @@ class BackupManager {
       // 2. Carichiamo sul Cloud Storage in BACKGROUND (non blocchiamo il caricamento UI)
       final storageRef = storage.ref().child("images/$userId/${entry.key}");
       final metadata = SettableMetadata(contentType: "image/jpeg");
-      storageRef.putData(imgData, metadata).catchError((_) {}); // Fire and forget!
+      // Fire and forget: caricamento in background, l'errore non blocca il ripristino
+      storageRef.putData(imgData, metadata).then<void>(
+        (_) {},
+        onError: (Object e, StackTrace s) => debugPrint("ADR: Errore upload immagine ${entry.key}: $e"),
+      );
     }
+
+    // I file sono nuovi: buttiamo via i future in cache della versione precedente
+    LocalImageCache.shared.clearMemoryCache();
 
     return true; // Il ripristino è completato, la UI si sblocca subito!
   }

@@ -1,8 +1,15 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
 
+import 'package:myscooter/core/ads/ad_manager.dart';
+import 'package:myscooter/core/services/cloud_storage_manager.dart';
 import 'package:myscooter/core/providers/message_provider.dart';
 import 'package:myscooter/core/providers/core_providers.dart';
 import 'package:myscooter/core/providers/currency_provider.dart';
@@ -25,6 +32,7 @@ import '../../documenti/widgets/documenti_carousel_view.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../model/scooter.dart';
+import '../utils/scooter_update_helper.dart';
 
 class ScooterDetailScreen extends ConsumerStatefulWidget {
   final Scooter scooter;
@@ -45,6 +53,8 @@ class _ScooterDetailScreenState extends ConsumerState<ScooterDetailScreen> {
   void initState() {
     super.initState();
     _currentScooter = widget.scooter;
+    // Precarichiamo l'interstitial per la condivisione del PDF (come in Swift).
+    AdManager.shared.loadInterstitial();
   }
 
   void _openImageViewer() {
@@ -68,23 +78,47 @@ class _ScooterDetailScreenState extends ConsumerState<ScooterDetailScreen> {
     HapticFeedback.lightImpact();
     final l10n = AppLocalizations.of(context)!;
     final Scooter? updatedScooter = await context.push<Scooter?>('/add-edit-scooter', extra: _currentScooter);
+    if (updatedScooter == null) return;
 
-    if (updatedScooter != null) {
-      setState(() => _isProcessingAction = true);
-      try {
-        await ref.read(scooterRepoProvider).updateScooter(updatedScooter);
-        if (mounted) {
-          setState(() => _currentScooter = updatedScooter);
-          ref.read(messageProvider.notifier).show(l10n.scooterUpdated, type: MessageType.success);
-        }
-      } catch (e) {
-        if (mounted) {
-          ref.read(messageProvider.notifier).show(l10n.errorUpdating, type: MessageType.error);
-        }
-      } finally {
-        if (mounted) setState(() => _isProcessingAction = false);
-      }
+    setState(() => _isProcessingAction = true);
+    final success = await tryUpdateScooter(
+      update: ref.read(scooterRepoProvider).updateScooter,
+      scooter: updatedScooter,
+    );
+    if (!mounted) return;
+
+    final oldImage = _currentScooter.imgName;
+    final newImage = updatedScooter.imgName;
+    final imageReplaced = oldImage != null && oldImage != newImage;
+
+    if (success) {
+      // Il documento ora punta alla nuova foto: solo adesso è sicuro
+      // eliminare la vecchia copia locale e cloud.
+      if (imageReplaced) unawaited(_deleteImage(oldImage));
+      setState(() {
+        _currentScooter = updatedScooter;
+        _isProcessingAction = false;
+      });
+      ref.read(messageProvider.notifier).show(l10n.scooterUpdated, type: MessageType.success);
+    } else {
+      // L'aggiornamento non è andato: il vecchio dato resta valido, quindi
+      // rimuoviamo solo la nuova foto caricata ma mai referenziata.
+      if (newImage != null && newImage != oldImage) unawaited(_deleteImage(newImage));
+      setState(() => _isProcessingAction = false);
+      ref.read(messageProvider.notifier).show(l10n.errorUpdating, type: MessageType.error);
     }
+  }
+
+  Future<void> _deleteImage(String fileName) async {
+    final baseName = p.basename(fileName);
+    try {
+      final appDir = await getApplicationDocumentsDirectory();
+      final file = File(p.join(appDir.path, baseName));
+      if (await file.exists()) await file.delete();
+    } catch (_) {
+      // Pulizia best-effort: non deve influire sull'esito del salvataggio.
+    }
+    await CloudStorageManager.shared.deleteImage(fileName: baseName);
   }
 
   Future<void> _generaPDF() async {
@@ -105,6 +139,8 @@ class _ScooterDetailScreenState extends ConsumerState<ScooterDetailScreen> {
         l10n: l10n,
         localeCode: localeCode,
       );
+      // Mostriamo il video dopo aver aperto la condivisione (come in Swift).
+      await AdManager.shared.showInterstitialAfterDelay();
     } catch (e) {
       if (mounted) ref.read(messageProvider.notifier).show(e.toString(), type: MessageType.error);
     } finally {
@@ -228,7 +264,7 @@ class _ScooterDetailScreenState extends ConsumerState<ScooterDetailScreen> {
                 Align(
                   alignment: Alignment.bottomCenter,
                   child: Padding(
-                    padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).padding.bottom + 16),
+                    padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.paddingOf(context).bottom + 16),
                     child: ElevatedButton.icon(
                       onPressed: _isGeneratingPDF || isUIBlocked ? null : () {
                         HapticFeedback.mediumImpact();

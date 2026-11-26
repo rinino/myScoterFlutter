@@ -1,4 +1,3 @@
-import 'dart:ui'; // FIX PRO
 import 'package:flutter/material.dart';
 import 'package:myscooter/features/manutenzione/models/manutenzione.dart';
 import 'package:myscooter/l10n/app_localizations.dart';

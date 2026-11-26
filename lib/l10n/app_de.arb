@@ -214,6 +214,8 @@
   "themeDark": "Dunkel",
   "accediEmail": "Mit E-Mail anmelden",
   "registrati": "Registrieren",
+  "recuperoDatiTitolo": "Daten werden wiederhergestellt...",
+  "recuperoDatiSottotitolo": "Bitte schließe die App nicht.",
   "emailLabel": "E-Mail",
   "passwordLabel": "Passwort",
   "confermaPassword": "Passwort bestätigen",
@@ -288,7 +290,8 @@
   "andamentoConsumi": "Verbrauchsverlauf",
   "nonDisponibile": "N/V",
   "documentoGenerico": "Dokument",
-  "errore": "Fehler"
+  "errore": "Fehler",
+  "imageUploadFailed": "Foto nicht hochgeladen. Prüfe deine Verbindung und versuche es erneut."
 
 
 

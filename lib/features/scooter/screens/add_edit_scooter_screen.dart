@@ -12,6 +12,8 @@ import '../model/scooter.dart';
 import '../../../core/services/cloud_storage_manager.dart';
 import '../../../core/services/local_image_cache.dart';
 import '../../../core/theme/app_colors.dart';
+import '../utils/license_plate_validator.dart';
+import 'package:myscooter/core/services/photo_uploader.dart';
 
 class AddEditScooterScreen extends StatefulWidget {
   final Scooter? scooter;
@@ -66,40 +68,68 @@ class _AddEditScooterScreenState extends State<AddEditScooterScreen> {
 
   Future<void> _saveForm() async {
     if (_isProcessing) return;
-    if (_formKey.currentState!.validate()) {
-      HapticFeedback.mediumImpact();
-      setState(() => _isProcessing = true);
-      String? finalImgName = _currentImgName;
-      final appDir = await getApplicationDocumentsDirectory();
+    if (!_formKey.currentState!.validate()) return;
 
+    HapticFeedback.mediumImpact();
+    setState(() => _isProcessing = true);
+
+    final l10n = AppLocalizations.of(context)!;
+    String? finalImgName = _currentImgName;
+
+    // La foto viene caricata e ATTESA prima di chiudere il form: se il cloud
+    // non risponde la modifica non viene data per salvata e si può riprovare.
+    // Il vecchio file (locale e cloud) non viene toccato qui: lo elimina il
+    // dettaglio solo dopo che il documento è stato aggiornato davvero.
+    if (_newImageFile != null) {
       try {
-        if (_newImageFile != null) {
-          final fileName = 'scooter_${DateTime.now().millisecondsSinceEpoch}${p.extension(_newImageFile!.path)}';
-          final savedImage = await _newImageFile!.copy(p.join(appDir.path, fileName));
-          finalImgName = fileName;
-          CloudStorageManager.shared.uploadImageSilently(fileName: fileName, localFile: savedImage);
-          if (_currentImgName != null) {
-            final oldFile = File(p.join(appDir.path, _currentImgName!));
-            if (await oldFile.exists()) await oldFile.delete();
-            CloudStorageManager.shared.deleteImageSilently(fileName: _currentImgName!);
+        final appDir = await getApplicationDocumentsDirectory();
+        final uploadedName = await PhotoUploader(
+          prefix: 'scooter',
+          upload: CloudStorageManager.shared.uploadImage,
+        ).upload(
+          newImageFile: _newImageFile!,
+          appDirPath: appDir.path,
+        );
+
+        if (uploadedName == null) {
+          if (mounted) {
+            setState(() => _isProcessing = false);
+            _showImageUploadError(l10n.imageUploadFailed);
           }
+          return;
         }
+        finalImgName = uploadedName;
       } catch (e) {
         debugPrint("Errore salvataggio immagine: $e");
+        if (mounted) {
+          setState(() => _isProcessing = false);
+          _showImageUploadError(l10n.imageUploadFailed);
+        }
+        return;
       }
-
-      final newScooter = Scooter(
-        id: widget.scooter?.id,
-        marca: _marcaController.text.trim(),
-        modello: _modelloController.text.trim(),
-        cilindrata: int.tryParse(_cilindrataController.text) ?? 0,
-        targa: _targaController.text.trim().toUpperCase(),
-        anno: int.tryParse(_annoController.text) ?? 0,
-        miscelatore: _miscelatore,
-        imgName: finalImgName,
-      );
-      if (mounted) context.pop(newScooter);
     }
+
+    final newScooter = Scooter(
+      id: widget.scooter?.id,
+      marca: _marcaController.text.trim(),
+      modello: _modelloController.text.trim(),
+      cilindrata: int.tryParse(_cilindrataController.text) ?? 0,
+      targa: _targaController.text.trim().toUpperCase(),
+      anno: int.tryParse(_annoController.text) ?? 0,
+      miscelatore: _miscelatore,
+      imgName: finalImgName,
+    );
+    if (mounted) context.pop(newScooter);
+  }
+
+  void _showImageUploadError(String message) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message),
+        backgroundColor: Colors.red.shade800,
+        behavior: SnackBarBehavior.fixed,
+      ),
+    );
   }
 
   @override
@@ -155,7 +185,12 @@ class _AddEditScooterScreenState extends State<AddEditScooterScreen> {
                             border: Border.all(color: AppColors.primaryBlue.withOpacity(0.5), width: 2),
                           ),
                           child: _newImageFile != null
-                              ? ClipOval(child: Image.file(_newImageFile!, fit: BoxFit.cover))
+                              ? ClipOval(child: Image.file(
+                                  _newImageFile!,
+                                  fit: BoxFit.cover,
+                                  cacheWidth: (120 * MediaQuery.devicePixelRatioOf(context)).round(),
+                                  cacheHeight: (120 * MediaQuery.devicePixelRatioOf(context)).round(),
+                                ))
                               : (_currentImgName != null && _currentImgName!.isNotEmpty)
                               ? ClipOval(child: CloudSyncImage(imagePath: _currentImgName!, width: 120, height: 120, fit: BoxFit.cover))
                               : const Icon(Icons.camera_alt, size: 40, color: AppColors.primaryBlue),
@@ -202,8 +237,7 @@ class _AddEditScooterScreenState extends State<AddEditScooterScreen> {
                                 isUppercase: true,
                                 customValidator: (value) {
                                   if (value == null || value.trim().isEmpty) return l10n.requiredField;
-                                  final targaRegex = RegExp(r'^[a-zA-Z0-9]{5,7}$');
-                                  if (!targaRegex.hasMatch(value.replaceAll(' ', ''))) return l10n.invalidLicensePlate;
+                                  if (!isValidLicensePlate(value)) return l10n.invalidLicensePlate;
                                   return null;
                                 }
                             ),

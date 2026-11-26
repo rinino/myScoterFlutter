@@ -5,22 +5,48 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:myscooter/core/database/database_helper.dart';
 import 'package:myscooter/core/services/cloud_storage_manager.dart';
 
-class MigrationManager {
+class MigrationManager extends ChangeNotifier {
   static final MigrationManager shared = MigrationManager._internal();
   MigrationManager._internal();
 
-  final FirebaseFirestore _db = FirebaseFirestore.instance;
+  // Getter lazy: così il singleton può essere creato (es. per leggere isMigrating)
+  // anche prima che Firebase sia inizializzato
+  FirebaseFirestore get _db => FirebaseFirestore.instance;
+
+  bool _isMigrating = false;
+
+  // Semaforo: true mentre un controllo/migrazione è già in corso
+  bool _isChecking = false;
+
+  /// True mentre il travaso dei dati dal vecchio SQLite è in corso
+  bool get isMigrating => _isMigrating;
+
+  void _setMigrating(bool value) {
+    if (_isMigrating == value) return;
+    _isMigrating = value;
+    notifyListeners();
+  }
 
   Future<void> eseguiMigrazioneSeNecessario({required String userId}) async {
-    final prefs = await SharedPreferences.getInstance();
-    final isMigrated = prefs.getBool('isMigratedToCloud_$userId') ?? false;
-
-    // Se abbiamo già migrato, usciamo subito!
-    if (isMigrated) return;
-
-    debugPrint("ADR: 🚀 INIZIO MIGRAZIONE DA SQLITE A FIRESTORE...");
+    // Semaforo: evita due migrazioni simultanee (duplicherebbero i dati)
+    if (_isChecking) {
+      debugPrint("ADR: Controllo migrazione già in corso, salto la doppia chiamata.");
+      return;
+    }
+    _isChecking = true;
+    var migrazioneAvviata = false;
 
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final isMigrated = prefs.getBool('isMigratedToCloud_$userId') ?? false;
+
+      // Se abbiamo già migrato, usciamo subito!
+      if (isMigrated) return;
+
+      debugPrint("ADR: 🚀 INIZIO MIGRAZIONE DA SQLITE A FIRESTORE...");
+      migrazioneAvviata = true;
+      _setMigrating(true);
+
       final vecchiScooters = await DatabaseHelper.shared.getAllScootersRaw();
       final vecchiRifornimenti = await DatabaseHelper.shared.getAllRifornimentiRaw();
       final vecchieManutenzioni = await DatabaseHelper.shared.getAllManutenzioniRaw();
@@ -150,6 +176,9 @@ class MigrationManager {
 
     } catch (e) {
       debugPrint("ADR: ❌ ERRORE DURANTE LA MIGRAZIONE: $e");
+    } finally {
+      if (migrazioneAvviata) _setMigrating(false);
+      _isChecking = false;
     }
   }
 }

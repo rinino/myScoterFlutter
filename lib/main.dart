@@ -1,4 +1,5 @@
 // lib/main.dart
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -9,6 +10,9 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:cloud_firestore/cloud_firestore.dart'; // FIX: Necessario per la persistenza offline!
 
 // Import corretti per l'architettura
+import 'package:myscooter/core/auth/auth_manager.dart';
+import 'package:myscooter/core/ads/ad_manager.dart';
+import 'package:myscooter/core/widgets/ad_banner.dart';
 import 'package:myscooter/core/theme/theme_service.dart';
 import 'package:myscooter/core/routing/app_router.dart';
 import 'package:myscooter/core/providers/locale_provider.dart';
@@ -34,7 +38,9 @@ void main() async {
   );
 
   // Inizializza notifiche e impostazioni grafiche...
-  await NotificationService().init();
+  // Le notifiche non servono per il primo frame: le inizializziamo in background
+  // (chi le usa attende l'inizializzazione, vedi NotificationService.init).
+  unawaited(NotificationService().init());
 
   SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
   SystemChrome.setSystemUIOverlayStyle(
@@ -48,6 +54,15 @@ void main() async {
   // LEGGE LA PREFERENZA DELL'ONBOARDING
   final prefs = await SharedPreferences.getInstance();
   final hasSeenOnboarding = prefs.getBool('hasSeenOnboarding') ?? false;
+
+  // Come nella versione Swift: se non c'è nessun utente (primo avvio) creiamo
+  // la sessione anonima, altrimenti i repository non hanno un uid e l'utente
+  // ospite non può salvare nulla. Se esiste già un account non viene toccato.
+  AuthManager.shared.signInAnonymously();
+
+  // AdMob: inizializzazione in background, non deve ritardare il primo frame.
+  // Il banner entra in scena solo dopo l'onboarding (come nella versione Swift).
+  unawaited(AdManager.shared.initialize(hasSeenOnboarding: hasSeenOnboarding));
 
   final themeService = ThemeService();
 
@@ -113,6 +128,32 @@ class MyApp extends ConsumerWidget {
           routerConfig: router,
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
+
+          // Il banner AdMob sta sotto tutte le schermate, come il VStack di
+          // ContentView in Swift. Togliamo il padding inferiore al contenuto
+          // così il banner non crea doppio spazio.
+          builder: (context, child) {
+            return ValueListenableBuilder<bool>(
+              valueListenable: AdManager.shared.bannerVisible,
+              builder: (context, bannerVisible, _) {
+                final content = child ?? const SizedBox.shrink();
+                return Column(
+                  children: [
+                    Expanded(
+                      child: bannerVisible
+                          ? MediaQuery.removePadding(
+                              context: context,
+                              removeBottom: true,
+                              child: content,
+                            )
+                          : content,
+                    ),
+                    const AdBanner(),
+                  ],
+                );
+              },
+            );
+          },
 
           localeResolutionCallback: (deviceLocale, supportedLocales) {
             if (deviceLocale != null) {

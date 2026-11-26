@@ -12,7 +12,10 @@ import 'package:myscooter/core/widgets/glass_background.dart';
 import 'package:myscooter/core/widgets/custom_glass_card.dart'; // FIX PRO
 
 class EmailAuthScreen extends ConsumerStatefulWidget {
-  const EmailAuthScreen({super.key});
+  /// Se true la schermata si apre già in modalità registrazione (es. dal tasto "Registrati")
+  final bool startInRegisterMode;
+
+  const EmailAuthScreen({super.key, this.startInRegisterMode = false});
 
   @override
   ConsumerState<EmailAuthScreen> createState() => _EmailAuthScreenState();
@@ -25,6 +28,12 @@ class _EmailAuthScreenState extends ConsumerState<EmailAuthScreen> {
   final _confirmPasswordController = TextEditingController();
   bool _isLogin = true;
   bool _isLoading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _isLogin = !widget.startInRegisterMode;
+  }
 
   @override
   void dispose() {

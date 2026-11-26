@@ -1,4 +1,3 @@
-import 'dart:ui'; // FIX PRO: Per i tabularFigures
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'; // FIX PRO: Haptic Feedback
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +5,6 @@ import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:myscooter/l10n/app_localizations.dart';
 
-import 'package:myscooter/core/theme/app_colors.dart';
 import '../../../core/widgets/custom_glass_card.dart'; // FIX PRO
 import '../models/documento.dart';
 import '../providers/documento_provider.dart';

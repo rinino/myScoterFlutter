@@ -214,6 +214,8 @@
   "themeDark": "Oscuro",
   "accediEmail": "Entrar con Email",
   "registrati": "Regístrate",
+  "recuperoDatiTitolo": "Recuperando tus datos...",
+  "recuperoDatiSottotitolo": "No cierres la aplicación.",
   "emailLabel": "Email",
   "passwordLabel": "Contraseña",
   "confermaPassword": "Confirmar Contraseña",
@@ -287,7 +289,8 @@
   "andamentoConsumi": "Tendencia de consumo",
   "nonDisponibile": "N/D",
   "documentoGenerico": "Documento",
-  "errore": "Error"
+  "errore": "Error",
+  "imageUploadFailed": "Foto no subida. Comprueba tu conexión e inténtalo de nuevo."
 
 
 

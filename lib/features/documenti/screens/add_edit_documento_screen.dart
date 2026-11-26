@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart'; // FIX PRO
@@ -9,11 +10,12 @@ import 'package:path_provider/path_provider.dart';
 import 'package:path/path.dart' as p;
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:myscooter/l10n/app_localizations.dart';
+import 'package:myscooter/core/ads/ad_manager.dart';
 import 'package:myscooter/core/providers/message_provider.dart';
 import 'package:myscooter/core/services/cloud_storage_manager.dart';
 import 'package:myscooter/core/services/local_image_cache.dart';
+import 'package:myscooter/core/services/photo_update_saver.dart';
 
-import 'package:myscooter/core/theme/app_colors.dart';
 import '../../documenti/models/documento.dart';
 import '../../documenti/providers/documento_provider.dart';
 import '../../../core/widgets/glass_background.dart';
@@ -71,55 +73,68 @@ class _AddEditDocumentoScreenState extends ConsumerState<AddEditDocumentoScreen>
 
   Future<void> _salvaDati() async {
     final l10n = AppLocalizations.of(context)!;
-    if (!_formKey.currentState!.validate()) return;
+    if (!_formKey.currentState!.validate() || _isSaving) return;
     HapticFeedback.mediumImpact(); // FIX PRO
     setState(() => _isSaving = true);
 
-    String? finalImgName = _currentImgName;
-    final appDir = await getApplicationDocumentsDirectory();
-
     try {
-      if (_newImageFile != null) {
-        final fileName = 'doc_${DateTime.now().millisecondsSinceEpoch}${p.extension(_newImageFile!.path)}';
-        final savedImage = await _newImageFile!.copy(p.join(appDir.path, fileName));
-        finalImgName = fileName;
-        CloudStorageManager.shared.uploadImageSilently(fileName: fileName, localFile: savedImage);
-        if (_currentImgName != null) {
-          final oldFile = File(p.join(appDir.path, _currentImgName!));
-          if (await oldFile.exists()) await oldFile.delete();
-          CloudStorageManager.shared.deleteImageSilently(fileName: _currentImgName!);
-        }
-      } else if (_currentImgName == null && widget.documento?.nomeFoto != null) {
-        final oldFileName = p.basename(widget.documento!.nomeFoto!);
-        final oldFile = File(p.join(appDir.path, oldFileName));
-        if (await oldFile.exists()) await oldFile.delete();
-        CloudStorageManager.shared.deleteImageSilently(fileName: oldFileName);
-      }
+      final appDir = await getApplicationDocumentsDirectory();
+      Documento? savedDocumento;
 
-      final nuovoDocumento = Documento(
-        id: widget.documento?.id,
-        userId: widget.documento?.userId ?? FirebaseAuth.instance.currentUser?.uid,
-        scooterId: widget.scooterId,
-        tipo: _tipo,
-        tipoCustom: _tipo == TipoDocumento.altro ? _tipoCustomController.text.trim() : null,
-        dataScadenza: _haScadenza ? _dataScadenza : null,
-        note: _noteController.text.trim().isNotEmpty ? _noteController.text.trim() : null,
-        nomeFoto: finalImgName,
+      // La foto viene caricata e ATTESA, e il record viene aggiornato prima di
+      // toccare la foto precedente: se qualcosa fallisce il documento vecchio
+      // resta valido e si può riprovare senza perdere l'immagine.
+      final outcome = await PhotoUpdateSaver(
+        upload: CloudStorageManager.shared.uploadImage,
+        deleteRemote: (fileName) async {
+          await CloudStorageManager.shared.deleteImage(fileName: fileName);
+        },
+      ).save(
+        prefix: 'doc',
+        newImageFile: _newImageFile,
+        keepImageName: _currentImgName,
+        existingImageName: widget.documento?.nomeFoto != null
+            ? p.basename(widget.documento!.nomeFoto!)
+            : null,
+        appDirPath: appDir.path,
+        persist: (imageName) async {
+          final nuovoDocumento = Documento(
+            id: widget.documento?.id,
+            userId: widget.documento?.userId ?? FirebaseAuth.instance.currentUser?.uid,
+            scooterId: widget.scooterId,
+            tipo: _tipo,
+            tipoCustom: _tipo == TipoDocumento.altro ? _tipoCustomController.text.trim() : null,
+            dataScadenza: _haScadenza ? _dataScadenza : null,
+            note: _noteController.text.trim().isNotEmpty ? _noteController.text.trim() : null,
+            nomeFoto: imageName,
+          );
+
+          final actions = ref.read(documentoActionsProvider);
+          final saved = widget.documento == null
+              ? await actions.addDocumento(nuovoDocumento, l10n)
+              : await actions.updateDocumento(nuovoDocumento, l10n);
+          if (saved) savedDocumento = nuovoDocumento;
+          return saved;
+        },
       );
 
-      final actions = ref.read(documentoActionsProvider);
-      if (widget.documento == null) {
-        await actions.addDocumento(nuovoDocumento, l10n);
-      } else {
-        await actions.updateDocumento(nuovoDocumento, l10n);
-      }
+      if (!mounted) return;
 
-      if (mounted) {
-        context.pop(nuovoDocumento);
+      if (outcome.status == PhotoSaveStatus.success && savedDocumento != null) {
+        // Un video ogni 2 documenti salvati (come in Swift).
+        unawaited(AdManager.shared.registerDocumentAndMaybeShowAd());
+        context.pop(savedDocumento);
         ref.read(messageProvider.notifier).show(l10n.documentSaved, type: MessageType.success);
+      } else if (outcome.status == PhotoSaveStatus.uploadFailed) {
+        ref.read(messageProvider.notifier).show(l10n.imageUploadFailed, type: MessageType.error);
+      } else {
+        ref.read(messageProvider.notifier).show(l10n.errorSaving, type: MessageType.error);
       }
     } catch (e) {
-      if (mounted) ref.read(messageProvider.notifier).show(l10n.errorSaving, type: MessageType.error);
+      debugPrint('Errore salvataggio documento: $e');
+      if (mounted) {
+        ref.read(messageProvider.notifier).show(l10n.errorSaving, type: MessageType.error);
+      }
     } finally {
       if (mounted) setState(() => _isSaving = false);
     }
@@ -271,7 +286,14 @@ class _AddEditDocumentoScreenState extends ConsumerState<AddEditDocumentoScreen>
                         ClipRRect(
                             borderRadius: BorderRadius.circular(8),
                             child: _newImageFile != null
-                                ? Image.file(_newImageFile!, width: 60, height: 60, fit: BoxFit.cover)
+                                ? Image.file(
+                                    _newImageFile!,
+                                    width: 60,
+                                    height: 60,
+                                    fit: BoxFit.cover,
+                                    cacheWidth: (60 * MediaQuery.devicePixelRatioOf(context)).round(),
+                                    cacheHeight: (60 * MediaQuery.devicePixelRatioOf(context)).round(),
+                                  )
                                 : CloudSyncImage(imagePath: _currentImgName, width: 60, height: 60, fit: BoxFit.cover)
                         ),
                         const Spacer(),

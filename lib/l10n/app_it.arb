@@ -222,6 +222,8 @@
 
     "accediEmail": "Accedi con Email",
     "registrati": "Registrati",
+    "recuperoDatiTitolo": "Recupero dati in corso...",
+    "recuperoDatiSottotitolo": "Non chiudere l'app.",
     "emailLabel": "Email",
     "passwordLabel": "Password",
     "confermaPassword": "Conferma Password",
@@ -303,7 +305,8 @@
     "andamentoConsumi": "Andamento Consumi",
     "nonDisponibile": "N/D",
     "documentoGenerico": "Documento",
-    "errore": "Errore"
+    "errore": "Errore",
+    "imageUploadFailed": "Foto non caricata. Controlla la connessione e riprova."
 
 
 }

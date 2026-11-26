@@ -61,43 +61,47 @@ class Manutenzione {
   }
 
   factory Manutenzione.fromMap(Map<String, dynamic> map, String documentId) {
-    // Mappatura personalizzata per garantire la compatibilità con i dati inseriti da iOS
-    CategoriaManutenzione parsedCategoria = CategoriaManutenzione.altro;
-    final rawCat = map['categoria']?.toString().toLowerCase() ?? '';
-
-    if (rawCat == 'motore') {
-      parsedCategoria = CategoriaManutenzione.motore;
-    } else if (rawCat.contains('accensione') || rawCat == 'impianto_elettrico') {
-      parsedCategoria = CategoriaManutenzione.accensione;
-    } else if (rawCat.contains('alimentazione')) {
-      parsedCategoria = CategoriaManutenzione.alimentazione;
-    } else if (rawCat.contains('oliocambio')) {
-      parsedCategoria = CategoriaManutenzione.olioCambio;
-    } else if (rawCat.contains('trasmissione')) {
-      parsedCategoria = CategoriaManutenzione.trasmissione;
-    } else if (rawCat.contains('freni') || rawCat.contains('gomme')) {
-      parsedCategoria = CategoriaManutenzione.freniGomme;
-    } else if (rawCat.contains('carrozzeria')) {
-      parsedCategoria = CategoriaManutenzione.carrozzeria;
-    } else {
-      parsedCategoria = CategoriaManutenzione.values.firstWhere(
-            (e) => e.name.toLowerCase() == rawCat,
-        orElse: () => CategoriaManutenzione.altro,
-      );
-    }
-
     return Manutenzione(
       id: documentId,
       userId: map['userId'] as String?,
       scooterId: map['scooterId'] as String,
       data: (map['data'] as Timestamp).toDate(),
       km: (map['km'] as num).toDouble(),
-      categoria: parsedCategoria,
+      categoria: parseCategoria(map['categoria']?.toString()),
       categoriaCustom: map['categoriaCustom'] as String?,
       titolo: map['titolo'] as String,
       costo: map['costo'] != null ? (map['costo'] as num).toDouble() : null,
       note: map['note'] as String?,
       nomeFoto: map['nomeFoto'] as String?,
+    );
+  }
+
+  /// Converte la categoria salvata su Firestore in un valore dell'enum.
+  ///
+  /// Su iOS lo stesso enum usa etichette diverse ("freni", "gomme",
+  /// "Trasmissione/cavi", "impianto_elettrico"): qui le riconosciamo tutte.
+  static CategoriaManutenzione parseCategoria(String? rawValue) {
+    final rawCat = (rawValue ?? '').toLowerCase();
+
+    if (rawCat == 'motore') {
+      return CategoriaManutenzione.motore;
+    } else if (rawCat.contains('accensione') || rawCat == 'impianto_elettrico') {
+      return CategoriaManutenzione.accensione;
+    } else if (rawCat.contains('alimentazione')) {
+      return CategoriaManutenzione.alimentazione;
+    } else if (rawCat.contains('oliocambio')) {
+      return CategoriaManutenzione.olioCambio;
+    } else if (rawCat.contains('trasmissione')) {
+      return CategoriaManutenzione.trasmissione;
+    } else if (rawCat.contains('freni') || rawCat.contains('gomme')) {
+      return CategoriaManutenzione.freniGomme;
+    } else if (rawCat.contains('carrozzeria')) {
+      return CategoriaManutenzione.carrozzeria;
+    }
+
+    return CategoriaManutenzione.values.firstWhere(
+      (e) => e.name.toLowerCase() == rawCat,
+      orElse: () => CategoriaManutenzione.altro,
     );
   }
 }

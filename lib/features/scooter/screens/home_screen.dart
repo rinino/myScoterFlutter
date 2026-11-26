@@ -1,12 +1,13 @@
-import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:myscooter/features/scooter/providers/scooter_provider.dart';
+import 'package:myscooter/core/auth/auth_manager.dart';
 import 'package:myscooter/core/theme/theme_service.dart';
 import 'package:myscooter/core/providers/message_provider.dart';
 import 'package:myscooter/core/services/local_image_cache.dart';
+import 'package:myscooter/core/database/migration_manager.dart';
 import 'package:myscooter/core/theme/app_colors.dart';
 import '../../../core/widgets/glass_background.dart';
 import '../../../l10n/app_localizations.dart';
@@ -24,6 +25,32 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   bool _isNavigating = false;
+
+  // All'avvio l'accesso anonimo può completarsi DOPO la creazione dello stream
+  // degli scooter: in quel caso lo stream sarebbe vuoto per sempre. Qui
+  // ricreiamo la sottoscrizione appena l'utente diventa disponibile.
+  String? _lastUserId;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastUserId = AuthManager.shared.currentUserId;
+    AuthManager.shared.addListener(_onAuthChanged);
+  }
+
+  @override
+  void dispose() {
+    AuthManager.shared.removeListener(_onAuthChanged);
+    super.dispose();
+  }
+
+  void _onAuthChanged() {
+    final userId = AuthManager.shared.currentUserId;
+    if (userId == _lastUserId) return;
+    _lastUserId = userId;
+    if (!mounted) return;
+    ref.read(scooterListProvider.notifier).refreshScooters();
+  }
 
   Future<bool?> _confirmDelete(BuildContext context, Scooter scooter) {
     final l10n = AppLocalizations.of(context)!;
@@ -90,8 +117,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               try {
                 final Scooter? resultScooter = await context.push<Scooter?>('/add-edit-scooter');
                 if (resultScooter != null) {
-                  await ref.read(scooterListProvider.notifier).addScooter(resultScooter);
-                  if (mounted) ref.read(messageProvider.notifier).show(l10n.scooterAdded, type: MessageType.success);
+                  final saved = await ref.read(scooterListProvider.notifier).addScooter(resultScooter);
+                  if (!mounted) return;
+                  if (saved) {
+                    ref.read(messageProvider.notifier).show(l10n.scooterAdded, type: MessageType.success);
+                  } else {
+                    ref.read(messageProvider.notifier).show(l10n.errorSaving, type: MessageType.error);
+                  }
                 }
               } finally {
                 if (mounted) setState(() => _isNavigating = false);
@@ -137,6 +169,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               ],
             ),
           ),
+
+          // Overlay mostrato durante il travaso dei dati dal vecchio SQLite
+          Positioned.fill(
+            child: ListenableBuilder(
+              listenable: MigrationManager.shared,
+              builder: (context, _) {
+                if (!MigrationManager.shared.isMigrating) return const SizedBox.shrink();
+                return Container(
+                  color: Theme.of(context).scaffoldBackgroundColor.withOpacity(0.85),
+                  child: Center(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const CircularProgressIndicator(),
+                        const SizedBox(height: 20),
+                        Text(
+                          l10n.recuperoDatiTitolo,
+                          style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 18),
+                          textAlign: TextAlign.center,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          l10n.recuperoDatiSottotitolo,
+                          style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          textAlign: TextAlign.center,
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
@@ -171,7 +236,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       children: [
-        SizedBox(height: MediaQuery.of(context).size.height * 0.15),
+        SizedBox(height: MediaQuery.sizeOf(context).height * 0.15),
         const Icon(Icons.two_wheeler, size: 64, color: Colors.grey),
         const SizedBox(height: 16),
         Center(child: Text(l10n.noScooterFound, style: const TextStyle(color: Colors.grey))),
@@ -244,9 +309,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   trailing: const Icon(Icons.chevron_right, color: Colors.grey),
                   onTap: () {
                     HapticFeedback.lightImpact(); // FIX PRO: Feedback aptico
-                    context.push('/scooter-detail', extra: scooter).then((_) {
-                      ref.read(scooterListProvider.notifier).refreshScooters();
-                    });
+                    // Lo stream Firestore è già realtime: nessun refresh manuale
+                    // al ritorno dal dettaglio (evita flicker e doppie query).
+                    context.push('/scooter-detail', extra: scooter);
                   },
                 ),
               ),

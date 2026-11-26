@@ -630,6 +630,12 @@ class AppLocalizationsPt extends AppLocalizations {
   String get registrati => 'Cadastre-se';
 
   @override
+  String get recuperoDatiTitolo => 'Recuperando os seus dados...';
+
+  @override
+  String get recuperoDatiSottotitolo => 'Não feche a aplicação.';
+
+  @override
   String get emailLabel => 'Email';
 
   @override
@@ -825,4 +831,8 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get errore => 'Erro';
+
+  @override
+  String get imageUploadFailed =>
+      'Foto não enviada. Verifique a ligação e tente novamente.';
 }

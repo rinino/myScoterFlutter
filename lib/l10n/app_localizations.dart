@@ -1312,6 +1312,18 @@ abstract class AppLocalizations {
   /// **'Registrati'**
   String get registrati;
 
+  /// No description provided for @recuperoDatiTitolo.
+  ///
+  /// In it, this message translates to:
+  /// **'Recupero dati in corso...'**
+  String get recuperoDatiTitolo;
+
+  /// No description provided for @recuperoDatiSottotitolo.
+  ///
+  /// In it, this message translates to:
+  /// **'Non chiudere l\'app.'**
+  String get recuperoDatiSottotitolo;
+
   /// No description provided for @emailLabel.
   ///
   /// In it, this message translates to:
@@ -1677,6 +1689,12 @@ abstract class AppLocalizations {
   /// In it, this message translates to:
   /// **'Errore'**
   String get errore;
+
+  /// No description provided for @imageUploadFailed.
+  ///
+  /// In it, this message translates to:
+  /// **'Foto non caricata. Controlla la connessione e riprova.'**
+  String get imageUploadFailed;
 }
 
 class _AppLocalizationsDelegate

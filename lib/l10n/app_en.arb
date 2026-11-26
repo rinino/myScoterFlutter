@@ -222,6 +222,8 @@
 
   "accediEmail": "Sign in with Email",
   "registrati": "Sign Up",
+  "recuperoDatiTitolo": "Recovering your data...",
+  "recuperoDatiSottotitolo": "Please don't close the app.",
   "emailLabel": "Email",
   "passwordLabel": "Password",
   "confermaPassword": "Confirm Password",
@@ -304,7 +306,8 @@
   "andamentoConsumi": "Consumption Trend",
   "nonDisponibile": "N/A",
   "documentoGenerico": "Document",
-  "errore": "Error"
+  "errore": "Error",
+  "imageUploadFailed": "Photo not uploaded. Check your connection and try again."
 
 
 

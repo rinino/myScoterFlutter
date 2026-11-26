@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz;
 import 'package:timezone/timezone.dart' as tz;
 import 'package:myscooter/features/documenti/models/documento.dart';
@@ -10,9 +11,18 @@ class NotificationService {
   factory NotificationService() => _instance;
   NotificationService._internal();
 
+  static const String _prefInstantSignature = 'notif_instant_signature';
+  static const String _prefRemindersSignature = 'notif_reminders_signature';
+
   final FlutterLocalNotificationsPlugin flutterLocalNotificationsPlugin = FlutterLocalNotificationsPlugin();
 
-  Future<void> init() async {
+  // L'inizializzazione parte in background all'avvio dell'app; chi ha bisogno
+  // del plugin (mostrare/programmare una notifica) attende questo stesso future.
+  Future<void>? _initFuture;
+
+  Future<void> init() => _initFuture ??= _init();
+
+  Future<void> _init() async {
     tz.initializeTimeZones();
 
     // Inizializzazione ESCLUSIVA per Android
@@ -23,21 +33,44 @@ class NotificationService {
     );
 
     await flutterLocalNotificationsPlugin.initialize(settings: initializationSettings);
-
-    // Richiesta permessi notifiche per Android 13+
-    flutterLocalNotificationsPlugin
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.requestNotificationsPermission();
-
-    // Richiesta permessi allarmi esatti (necessari per i solleciti programmati)
-    flutterLocalNotificationsPlugin
-        .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
-        ?.requestExactAlarmsPermission();
   }
+
+  /// Chiede il permesso notifiche (Android 13+) solo quando serve davvero,
+  /// cioè quando l'utente salva un documento con una scadenza.
+  Future<void> requestPermissions() async {
+    await init();
+    try {
+      await flutterLocalNotificationsPlugin
+          .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>()
+          ?.requestNotificationsPermission();
+    } catch (e) {
+      debugPrint("ADR: Impossibile richiedere il permesso notifiche: $e");
+    }
+  }
+
+  /// Firma stabile dell'insieme di documenti scaduti: serve a capire se
+  /// qualcosa è cambiato dall'ultima notifica/promemoria programmato.
+  String _signature(List<Documento> documenti) {
+    final parts = documenti
+        .map((d) => d.id ?? '${d.tipo}-${d.dataScadenza?.millisecondsSinceEpoch}')
+        .toList()
+      ..sort();
+    return parts.join('|');
+  }
+
 
   // 1. NOTIFICA ISTANTANEA (All'apertura dello scooter)
   Future<void> showInstantNotificationForExpiredDocs(List<Documento> documentiScaduti, AppLocalizations l10n) async {
     if (documentiScaduti.isEmpty) return;
+    await init();
+
+    // Evita di ripetere la stessa notifica a ogni apertura del dettaglio.
+    final signature = _signature(documentiScaduti);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_prefInstantSignature) == signature) return;
+      await prefs.setString(_prefInstantSignature, signature);
+    } catch (_) {}
 
     final count = documentiScaduti.length;
     final String title = count == 1
@@ -72,10 +105,23 @@ class NotificationService {
 
   // 2. SOLLECITI IN BACKGROUND A TELEFONO BLOCCATO (3, 7 e 14 giorni)
   Future<void> scheduleFutureReminders(List<Documento> documentiScaduti, AppLocalizations l10n) async {
+    await init();
+
+    if (documentiScaduti.isEmpty) {
+      await cancelAllReminders();
+      return;
+    }
+
+    // Se gli stessi documenti scaduti sono già stati programmati non
+    // riprogrammiamo nulla: evita di spostare i promemoria avanti a ogni apertura.
+    final signature = _signature(documentiScaduti);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString(_prefRemindersSignature) == signature) return;
+    } catch (_) {}
+
     // Prima di tutto puliamo i vecchi promemoria per non accavallarli
     await cancelAllReminders();
-
-    if (documentiScaduti.isEmpty) return;
 
     final count = documentiScaduti.length;
     final String title = "Promemoria Scadenze";
@@ -87,6 +133,11 @@ class NotificationService {
     await _scheduleReminder(1003, 3, title, body);
     await _scheduleReminder(1007, 7, title, body);
     await _scheduleReminder(1014, 14, title, body);
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_prefRemindersSignature, signature);
+    } catch (_) {}
   }
 
   Future<void> _scheduleReminder(int id, int daysFromNow, String title, String body) async {
@@ -108,7 +159,7 @@ class NotificationService {
         body: body,
         scheduledDate: tz.TZDateTime.from(scheduledDate, tz.local),
         notificationDetails: platformDetails,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
     } catch (e) {
       debugPrint("ADR: Impossibile programmare sollecito: $e");
@@ -117,18 +168,26 @@ class NotificationService {
 
   Future<void> cancelAllReminders() async {
     try {
+      await init();
       await flutterLocalNotificationsPlugin.cancel(id: 1003);
       await flutterLocalNotificationsPlugin.cancel(id: 1007);
       await flutterLocalNotificationsPlugin.cancel(id: 1014);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_prefRemindersSignature);
     } catch (_) {}
   }
 
   // 3. NOTIFICHE PREVENTIVE (Quando crei un documento valido per il futuro)
   Future<void> scheduleDocumentNotifications(Documento documento, AppLocalizations l10n) async {
     try {
+      await init();
       final scadenza = documento.dataScadenza;
       final docId = documento.id;
       if (scadenza == null || docId == null) return;
+
+      // Permesso chiesto nel momento in cui l'utente salva un documento con
+      // una scadenza: è il contesto in cui la notifica ha senso.
+      await requestPermissions();
 
       await cancelNotifications(docId);
 
@@ -169,13 +228,14 @@ class NotificationService {
         body: body,
         scheduledDate: tz.TZDateTime.from(scheduledDate, tz.local),
         notificationDetails: platformDetails,
-        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
       );
     } catch (_) {}
   }
 
   Future<void> cancelNotifications(String docId) async {
     try {
+      await init();
       await flutterLocalNotificationsPlugin.cancel(id: docId.hashCode.abs() + 15);
       await flutterLocalNotificationsPlugin.cancel(id: docId.hashCode.abs() + 3);
       await flutterLocalNotificationsPlugin.cancel(id: docId.hashCode.abs() + 0);

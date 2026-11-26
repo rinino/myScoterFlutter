@@ -13,8 +13,9 @@ class ScooterListNotifier extends StreamNotifier<List<Scooter>> {
     return repo.streamAllScooters();
   }
 
-  Future<void> addScooter(Scooter scooter) async {
-    await ref.read(scooterRepoProvider).insertScooter(scooter);
+  Future<bool> addScooter(Scooter scooter) async {
+    final result = await ref.read(scooterRepoProvider).insertScooter(scooter);
+    return result != null;
   }
 
   Future<void> deleteScooter(Scooter scooter) async {

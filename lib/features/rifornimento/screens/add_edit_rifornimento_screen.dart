@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:myscooter/features/rifornimento/models/rifornimento.dart';
+import 'package:myscooter/core/ads/ad_manager.dart';
 import 'package:myscooter/core/providers/core_providers.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../core/widgets/glass_background.dart';
@@ -161,6 +163,8 @@ class _AddEditRifornimentoScreenState extends ConsumerState<AddEditRifornimentoS
       } else {
         await ref.read(rifornimentoRepoProvider).updateRifornimento(rifornimentoToSave);
       }
+      // Un video ogni 3 rifornimenti/manutenzioni (come in Swift).
+      unawaited(AdManager.shared.registerActivityAndMaybeShowAd());
       if (mounted) {
         Future.microtask(() {
           if (mounted) Navigator.of(context).pop(rifornimentoToSave);
@@ -326,7 +330,7 @@ class _AddEditRifornimentoScreenState extends ConsumerState<AddEditRifornimentoS
           ),
           SafeArea(
             child: SingleChildScrollView(
-              padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.of(context).padding.bottom + 40),
+              padding: EdgeInsets.fromLTRB(16, 16, 16, MediaQuery.paddingOf(context).bottom + 40),
               child: Form(
                 key: _formKey,
                 child: Column(

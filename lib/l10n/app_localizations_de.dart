@@ -633,6 +633,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get registrati => 'Registrieren';
 
   @override
+  String get recuperoDatiTitolo => 'Daten werden wiederhergestellt...';
+
+  @override
+  String get recuperoDatiSottotitolo => 'Bitte schließe die App nicht.';
+
+  @override
   String get emailLabel => 'E-Mail';
 
   @override
@@ -828,4 +834,8 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get errore => 'Fehler';
+
+  @override
+  String get imageUploadFailed =>
+      'Foto nicht hochgeladen. Prüfe deine Verbindung und versuche es erneut.';
 }

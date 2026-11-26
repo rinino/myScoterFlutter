@@ -7,7 +7,6 @@ import 'package:myscooter/core/providers/currency_provider.dart';
 import 'package:myscooter/l10n/app_localizations.dart';
 import 'package:myscooter/features/scooter/widgets/image_viewer_page.dart';
 
-import 'package:myscooter/core/theme/app_colors.dart';
 import '../../../core/widgets/glass_background.dart';
 import '../../../core/widgets/custom_glass_card.dart'; // FIX PRO
 import '../widgets/maintenance_info_card.dart';
