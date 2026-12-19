@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
 import 'package:myscooter/core/ads/ad_manager.dart';
+import 'package:myscooter/core/auth/auth_manager.dart';
 import 'package:myscooter/core/services/cloud_storage_manager.dart';
 import 'package:myscooter/core/providers/message_provider.dart';
 import 'package:myscooter/core/providers/core_providers.dart';
@@ -82,7 +83,10 @@ class _ScooterDetailScreenState extends ConsumerState<ScooterDetailScreen> {
 
     setState(() => _isProcessingAction = true);
     final success = await tryUpdateScooter(
-      update: ref.read(scooterRepoProvider).updateScooter,
+      update: (scooter) async {
+        if (!await AuthManager.shared.ensureSignedIn()) return false;
+        return ref.read(scooterRepoProvider).updateScooter(scooter);
+      },
       scooter: updatedScooter,
     );
     if (!mounted) return;

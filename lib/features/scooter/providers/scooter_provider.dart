@@ -2,7 +2,9 @@ import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:myscooter/core/auth/auth_manager.dart';
 import 'package:myscooter/features/scooter/model/scooter.dart';
 import 'package:myscooter/core/providers/core_providers.dart';
 
@@ -14,8 +16,17 @@ class ScooterListNotifier extends StreamNotifier<List<Scooter>> {
   }
 
   Future<bool> addScooter(Scooter scooter) async {
-    final result = await ref.read(scooterRepoProvider).insertScooter(scooter);
-    return result != null;
+    try {
+      if (!await AuthManager.shared.ensureSignedIn()) {
+        debugPrint("ADR: Impossibile salvare lo scooter: sessione Firebase non disponibile");
+        return false;
+      }
+      final result = await ref.read(scooterRepoProvider).insertScooter(scooter);
+      return result != null;
+    } catch (e) {
+      debugPrint("ADR: Errore salvataggio scooter - $e");
+      return false;
+    }
   }
 
   Future<void> deleteScooter(Scooter scooter) async {

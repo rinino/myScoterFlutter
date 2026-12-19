@@ -2,6 +2,11 @@
 
     <uses-permission android:name="android.permission.INTERNET"/>
 
+    <!-- Google Mobile Ads / Advertising ID: Play richiede questo permesso nel
+         manifest quando la dichiarazione sull'ID pubblicità è "Sì". -->
+    <uses-permission android:name="com.google.android.gms.permission.AD_ID"/>
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_AD_ID"/>
+
     <!-- Le foto si scelgono con il Photo Picker di sistema (image_picker) e si
          salvano con MediaStore (gal): nessun permesso sui file multimediali.
          Dichiararli fa bloccare la revisione Play ("usa picker di sistema"). -->

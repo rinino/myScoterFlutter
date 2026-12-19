@@ -1,4 +1,6 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:myscooter/core/auth/auth_manager.dart';
 import 'package:myscooter/core/providers/core_providers.dart';
 import 'package:myscooter/features/documenti/models/documento.dart';
 import 'package:myscooter/features/documenti/repositories/documento_repository.dart';
@@ -22,7 +24,17 @@ class DocumentoActions {
   DocumentoActions(this._repository);
 
   Future<bool> addDocumento(Documento doc, AppLocalizations l10n) async {
-    final result = await _repository.insertDocumento(doc);
+    if (!await AuthManager.shared.ensureSignedIn()) {
+      debugPrint("ADR: Impossibile salvare il documento: sessione Firebase non disponibile");
+      return false;
+    }
+    String? result;
+    try {
+      result = await _repository.insertDocumento(doc);
+    } catch (e) {
+      debugPrint("ADR: Errore salvataggio documento - $e");
+      return false;
+    }
     if (result != null) {
       final savedDoc = Documento(
           id: result,
@@ -41,7 +53,17 @@ class DocumentoActions {
   }
 
   Future<bool> updateDocumento(Documento doc, AppLocalizations l10n) async {
-    final result = await _repository.updateDocumento(doc);
+    if (!await AuthManager.shared.ensureSignedIn()) {
+      debugPrint("ADR: Impossibile aggiornare il documento: sessione Firebase non disponibile");
+      return false;
+    }
+    bool result;
+    try {
+      result = await _repository.updateDocumento(doc);
+    } catch (e) {
+      debugPrint("ADR: Errore aggiornamento documento - $e");
+      return false;
+    }
     if (result) {
       await NotificationService().scheduleDocumentNotifications(doc, l10n);
       return true;

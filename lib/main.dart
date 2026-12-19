@@ -55,10 +55,10 @@ void main() async {
   final prefs = await SharedPreferences.getInstance();
   final hasSeenOnboarding = prefs.getBool('hasSeenOnboarding') ?? false;
 
-  // Come nella versione Swift: se non c'è nessun utente (primo avvio) creiamo
-  // la sessione anonima, altrimenti i repository non hanno un uid e l'utente
+  // Invocato all'avvio: se non c'è nessun utente (primo avvio) creiamo la
+  // sessione anonima, altrimenti i repository non hanno un uid e l'utente
   // ospite non può salvare nulla. Se esiste già un account non viene toccato.
-  AuthManager.shared.signInAnonymously();
+  unawaited(AuthManager.shared.ensureSignedIn());
 
   // AdMob: inizializzazione in background, non deve ritardare il primo frame.
   // Il banner entra in scena solo dopo l'onboarding (come nella versione Swift).

@@ -6,6 +6,7 @@ import 'package:go_router/go_router.dart';
 import 'package:google_maps_flutter/google_maps_flutter.dart';
 import 'package:myscooter/features/rifornimento/models/rifornimento.dart';
 import 'package:myscooter/core/ads/ad_manager.dart';
+import 'package:myscooter/core/auth/auth_manager.dart';
 import 'package:myscooter/core/providers/core_providers.dart';
 import '../../../l10n/app_localizations.dart';
 import '../../../core/widgets/glass_background.dart';
@@ -158,10 +159,18 @@ class _AddEditRifornimentoScreenState extends ConsumerState<AddEditRifornimentoS
       longitudine: _longitudine,
     );
     try {
+      if (!await AuthManager.shared.ensureSignedIn()) {
+        throw StateError('Sessione Firebase non disponibile');
+      }
+      final bool saved;
       if (widget.rifornimento == null) {
-        await ref.read(rifornimentoRepoProvider).insertRifornimento(rifornimentoToSave);
+        final id = await ref.read(rifornimentoRepoProvider).insertRifornimento(rifornimentoToSave);
+        saved = id != null;
       } else {
-        await ref.read(rifornimentoRepoProvider).updateRifornimento(rifornimentoToSave);
+        saved = await ref.read(rifornimentoRepoProvider).updateRifornimento(rifornimentoToSave);
+      }
+      if (!saved) {
+        throw StateError('Salvataggio rifornimento non riuscito');
       }
       // Un video ogni 3 rifornimenti/manutenzioni (come in Swift).
       unawaited(AdManager.shared.registerActivityAndMaybeShowAd());
@@ -172,6 +181,7 @@ class _AddEditRifornimentoScreenState extends ConsumerState<AddEditRifornimentoS
       }
     } catch (e) {
       if (!context.mounted) return;
+      debugPrint("ADR: Errore salvataggio rifornimento - $e");
       _showErrorSnackBar(AppLocalizations.of(context)!.errorSaving);
       setState(() => _isSaving = false);
     }

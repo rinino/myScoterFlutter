@@ -27,6 +27,7 @@ class AuthManager extends ChangeNotifier {
   bool isSyncing = false;
   String currentNonce = "";
   Future<void>? _ensureCloudProfileInFlight;
+  Future<bool>? _signInAnonymouslyInFlight;
 
   void setSyncing(bool value) {
     isSyncing = value;
@@ -34,24 +35,49 @@ class AuthManager extends ChangeNotifier {
   }
 
   // --- OSPITE ---
-  Future<void> signInAnonymously() async {
+
+  /// Garantisce che ci sia una sessione Firebase prima di scrivere dati
+  /// (Firestore/Storage hanno bisogno di un uid).
+  ///
+  /// - Se esiste già un utente lo riusa (account vero o ospite);
+  /// - altrimenti crea la sessione anonima, come fa la versione Swift;
+  /// - è single-flight: chiamate concorrenti attendono la stessa richiesta;
+  /// - ritorna `false` se l'accesso fallisce, così il chiamante può mostrare
+  ///   un errore invece di un falso successo. In caso di fallimento la
+  ///   richiesta successiva riprova.
+  Future<bool> ensureSignedIn() {
     final currentUser = FirebaseAuth.instance.currentUser;
     if (currentUser != null) {
-      currentUserId = currentUser.uid;
-      notifyListeners();
-      MigrationManager.shared.eseguiMigrazioneSeNecessario(userId: currentUser.uid);
-      return;
+      _onUserAvailable(currentUser.uid);
+      return Future.value(true);
     }
+    return _signInAnonymouslyInFlight ??= _signInAnonymously().whenComplete(() {
+      _signInAnonymouslyInFlight = null;
+    });
+  }
+
+  Future<void> signInAnonymously() async {
+    await ensureSignedIn();
+  }
+
+  Future<bool> _signInAnonymously() async {
     try {
       final userCredential = await FirebaseAuth.instance.signInAnonymously();
-      if (userCredential.user != null) {
-        currentUserId = userCredential.user!.uid;
-        notifyListeners();
-        MigrationManager.shared.eseguiMigrazioneSeNecessario(userId: userCredential.user!.uid);
-      }
+      final user = userCredential.user;
+      if (user == null) return false;
+      _onUserAvailable(user.uid);
+      return true;
     } catch (e) {
       debugPrint("ADR: Errore signInAnonymously - $e");
+      return false;
     }
+  }
+
+  void _onUserAvailable(String uid) {
+    if (currentUserId == uid) return;
+    currentUserId = uid;
+    notifyListeners();
+    MigrationManager.shared.eseguiMigrazioneSeNecessario(userId: uid);
   }
 
   // --- EMAIL E PASSWORD ---
